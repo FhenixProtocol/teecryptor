@@ -228,7 +228,7 @@ async fn handle_decrypt_v2_submit(
         &state,
         &handle,
         req.host_chain_id,
-        req.acp.as_ref(),
+        None,
         &Uuid::parse_str(&request_id).unwrap(),
         api,
         &labels,
@@ -621,12 +621,13 @@ struct DecryptRequest {
     /// Caller's host chain id (per cofhe convention). Required — axum returns
     /// 422 if missing from JSON.
     host_chain_id: u64,
-    /// Optional ACP (see [`AcpData`]). When ACL enforcement is enabled
-    /// and this is absent, `/decrypt` takes the public-allowance path
-    /// (`isPubliclyAllowed`) and returns 403 if the handle isn't publicly
-    /// decryptable.
+    /// Never authorizes anything: `/decrypt` returns the plaintext unsealed, so
+    /// an ACP here would work as a bearer token for whoever holds a copy. The
+    /// handle must be publicly allowed (`isPubliclyAllowed`) or the request is
+    /// a 403. The contents are discarded unparsed; only presence is kept, as a
+    /// metric label that shows which callers still send one.
     #[serde(default)]
-    acp: Option<AcpData>,
+    acp: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Serialize)]
@@ -1054,9 +1055,10 @@ async fn enforce_acp(
     request_id: &Uuid,
     api: ApiVersion,
 ) -> Option<Response> {
-    // ACP present -> isAllowedWithPermission. No ACP -> isPubliclyAllowed
-    // (the public-decrypt path). Denial maps to 401 for a presented-but-rejected
-    // ACP, 403 for a handle that simply isn't publicly decryptable.
+    // `/sealoutput` always passes its ACP -> isAllowedWithPermission. `/decrypt`
+    // always passes `None` -> isPubliclyAllowed, whatever the caller sent.
+    // Denial maps to 401 for a rejected ACP, 403 for a handle that isn't
+    // publicly decryptable.
     let (result, denied) = match acp {
         Some(acp) => (
             verify_via_taskmanager(cfg, acp, handle_u256, host_chain_id).await,
@@ -1650,7 +1652,7 @@ async fn handle_decrypt(
         &state,
         &handle,
         req.host_chain_id,
-        req.acp.as_ref(),
+        None,
         &request_id,
         api,
         &labels,
@@ -3021,40 +3023,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn decrypt_acp_required_rpc_unreachable_502() {
-        // ACP + chain_id present, but the verifier's RPC URL doesn't accept
-        // connections → handler maps to 502 acp_verifier_error.
+    async fn decrypt_presented_acp_does_not_unlock_a_non_public_handle() {
+        // The chain answers `false` to every call. A request that carries an ACP
+        // must still be judged on public allowance alone: 403
+        // `not_publicly_allowed`, never the 401 `acp_denied` of the permit path.
+        let (rpc, _) = crate::test_support::spawn_json_rpc_mock(CT_ABSENT_B32).await;
+        let mut chains = std::collections::HashMap::new();
+        chains.insert(
+            TEST_CHAIN_ID,
+            crate::permit::ChainConfig::new(
+                rpc,
+                alloy::primitives::address!("00000000000000000000000000000000000000aa"),
+                Duration::from_secs(5),
+            )
+            .expect("valid rpc_url"),
+        );
         let state = AppState::new(keystore(), ct_source("http://127.0.0.1:1"), None)
-            .with_acp_verifier(acp_verifier_unreachable())
-            .with_metrics(Metrics::new([TEST_CHAIN_ID]));
+            .with_acp_verifier(ChainsVerifierConfig { chains });
         state.set_ready();
         let base = spawn(state).await;
-        let r = reqwest::Client::new()
-            .post(format!("{base}/decrypt"))
-            .json(&serde_json::json!({
-                "ct_tempkey": typed_handle(4),
-                "host_chain_id": 420105u64,
-                "acp": {
-                    "issuer": "0x0000000000000000000000000000000000000001",
-                    "expiration": 10_000_000_000u64,
-                    "recipient": "0x0000000000000000000000000000000000000000",
-                    "validatorId": 0,
-                    "validatorContract": "0x0000000000000000000000000000000000000000",
-                    // Length-correct (65-byte) garbage signature — passes parsing,
-                    // fails verification (but verification happens on the contract
-                    // side, which we'll never reach because the RPC is dead).
-                    "issuerSignature": format!("0x{}", "00".repeat(65)),
-                    "recipientSignature": "",
-                    "sealingKey": "0x"
-                }
-            }))
-            .send()
-            .await
-            .unwrap();
-        // 502 or 504 depending on whether the OS rejects the connect or it times
-        // out; both are valid mappings of "verifier unreachable".
-        let s = r.status().as_u16();
-        assert!(s == 502 || s == 504, "expected 502 or 504, got {s}");
+        for route in ["/decrypt", "/v2/decrypt"] {
+            let r = reqwest::Client::new()
+                .post(format!("{base}{route}"))
+                .json(&serde_json::json!({
+                    "ct_tempkey": typed_handle(4),
+                    "host_chain_id": TEST_CHAIN_ID,
+                    "acp": acp_with_sealing_key("0x")
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 403, "{route}");
+            let body: serde_json::Value = r.json().await.unwrap();
+            assert_eq!(body["error"], "not_publicly_allowed", "{route}");
+        }
     }
 
     #[tokio::test]
@@ -3813,10 +3815,8 @@ mod tests {
         );
     }
 
-    /// Which gate a decrypt went through: an ACP means
-    /// `isAllowedWithPermission`, none means the public-allowance path. The
-    /// outcome label already splits the two DENIALS (`acp_denied` vs
-    /// `not_publicly_allowed`); this is what tells the two SUCCESS paths apart.
+    /// Whether the caller sent an ACP. Both requests go through the
+    /// public-allowance gate; the label shows which callers still send one.
     #[tokio::test]
     async fn metrics_decrypt_labels_the_acp_presence() {
         let state = AppState::new(keystore(), ct_source("http://127.0.0.1:1"), None);

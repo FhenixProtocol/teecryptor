@@ -25,8 +25,15 @@ The request body and each response shape are the Rust types in `src/http.rs`.
 
 ## Permissions (ACP)
 
-A request carries an **ACP** — cofhe's Permit V3 access object. You sign it with
-EIP-712 `signTypedData`. Two facts a client must get right:
+A `/sealoutput` request carries an **ACP** — cofhe's Permit V3 access object.
+The result is sealed to the ACP's `sealingKey`.
+
+`/decrypt` returns the plaintext unsealed, so it serves only handles the
+contract marked publicly decryptable (`FHE.allowPublic`). It ignores an `acp`
+field. A handle that is not public returns `403 not_publicly_allowed`. To read a
+private value, call `/sealoutput`.
+
+You sign an ACP with EIP-712 `signTypedData`. Two facts a client must get right:
 
 - Sign against the **ACL contract**, not the TaskManager.
 - The `scope` field selects what the permission covers: everything, one
