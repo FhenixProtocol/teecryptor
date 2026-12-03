@@ -207,7 +207,7 @@ mod u256_flex {
     }
 }
 
-/// The ACP fields the caller sends inside `/decrypt`'s JSON body under the
+/// The ACP fields the caller sends inside `/sealoutput`'s JSON body under the
 /// `acp` key. Field names and serde shape match the cofhe wire format exactly
 /// (camelCase, hex-encoded byte fields) so the same caller wallets/signatures
 /// used against the threshold dispatcher work against Teecryptor unchanged.
@@ -635,7 +635,7 @@ pub async fn verify_via_taskmanager(
 /// `host_chain_id`. Mirrors cofhe dispatcher's `verify_publicly_allowed`
 /// (`ct_verifier/mod.rs`): same contract, single-arg call, no `ACP`.
 ///
-/// This is the no-ACP branch of ACL enforcement — a handle the issuer
+/// This is the gate for every `/decrypt` — a handle the issuer
 /// marked publicly decryptable returns `true`. Only consulted when ACL
 /// enforcement is ON (i.e. `AppState` was built `with_acp_verifier`); when
 /// off, the contract is never reached (it may be unreachable in that

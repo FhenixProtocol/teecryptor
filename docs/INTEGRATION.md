@@ -28,10 +28,10 @@ The request body and each response shape are the Rust types in `src/http.rs`.
 A `/sealoutput` request carries an **ACP** — cofhe's Permit V3 access object.
 The result is sealed to the ACP's `sealingKey`.
 
-`/decrypt` returns the plaintext unsealed, so it serves only handles the
-contract marked publicly decryptable (`FHE.allowPublic`). It ignores an `acp`
-field. A handle that is not public returns `403 not_publicly_allowed`. To read a
-private value, call `/sealoutput`.
+`/decrypt` and `/v2/decrypt` return the plaintext unsealed, so they serve only
+handles the contract marked publicly decryptable (`FHE.allowPublic`). They
+ignore an `acp` field. A handle that is not public returns
+`403 not_publicly_allowed`. To read a private value, call `/sealoutput`.
 
 You sign an ACP with EIP-712 `signTypedData`. Two facts a client must get right:
 
