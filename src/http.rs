@@ -1017,7 +1017,7 @@ impl RetryReason {
 }
 
 /// Build a retryable `204 No Content`. The CofheSDK treats a submit-phase 204
-/// as "retry" (re-submits ~1s, up to a 5-min budget).
+/// as "retry" (re-submits after a short wait, up to a 5-min budget).
 ///
 /// The 204 carries no reason on purpose: naming overload would tell a flooder
 /// that the service as a whole is degraded. No CofheSDK release read the old
