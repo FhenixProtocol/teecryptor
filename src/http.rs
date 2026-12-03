@@ -1023,9 +1023,10 @@ impl RetryReason {
 /// that the service as a whole is degraded. No CofheSDK release read the old
 /// `x-cofhe-retry-reason` header.
 ///
-/// Load shedding itself still shows: the shed runs before the ACP and
-/// commitment checks, so a request that would be denied gets a 204 instead of
-/// its 4xx while the service sheds, and v1 still answers `503 overloaded`.
+/// Load shedding itself still shows: a shed 204 answers at once, and it runs
+/// before the ACP and commitment checks, so a request that would be denied gets
+/// a 204 instead of its 4xx while the service sheds. v1 still answers
+/// `503 overloaded`.
 fn retryable_204(reason: RetryReason) -> Response {
     let mut resp = StatusCode::NO_CONTENT.into_response();
     // The metric label is the only place that tells overload from ct-not-ready
