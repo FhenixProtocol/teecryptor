@@ -608,9 +608,6 @@ fn cors_layer() -> CorsLayer {
             CONTENT_TYPE,
             HeaderName::from_static("x-signature-v-format"),
         ])
-        // Expose the retry-reason header so a browser CofheSDK can read *why* a
-        // 204 is retryable (ct not ready vs. commitment pending vs. overloaded).
-        .expose_headers([HeaderName::from_static(RETRY_REASON_HEADER)])
 }
 
 // ---------- /decrypt ---------------------------------------------------------
@@ -825,9 +822,9 @@ enum ApiVersion {
 impl ApiVersion {
     /// Encode a retryable condition (overload / ct-not-ready / commitment-pending).
     ///
-    /// v2 → bodyless `204` + the `x-cofhe-retry-reason` header: the only status
-    /// CofheSDK's v2 submit retries on, and it never calls `.json()` on it, so
-    /// the body must stay empty (see [`retryable_204`]).
+    /// v2 → bodyless `204` with no reason: the only status CofheSDK's v2
+    /// submit retries on, and it never calls `.json()` on it, so the body must
+    /// stay empty (see [`retryable_204`]).
     ///
     /// v1 → status + JSON body. Old v1 clients have no retry loop and can't
     /// survive an empty body (`204` is 2xx, so they parse it and die), but they
@@ -984,10 +981,8 @@ fn parse_handle(
     })
 }
 
-/// Machine-readable reason attached to a retryable `204` via the
-/// [`RETRY_REASON_HEADER`] response header, so a future CofheSDK release can
-/// tell the retry causes apart. Today's SDK ignores it and simply re-submits —
-/// the header is purely additive and backward-compatible.
+/// Why a request is retryable. It labels the `outcome` metric and picks the v1
+/// status. A v2 caller never sees it (see [`retryable_204`]).
 #[derive(Clone, Copy)]
 enum RetryReason {
     /// Admission cap hit — the server is shedding load.
@@ -1021,21 +1016,21 @@ impl RetryReason {
     }
 }
 
-/// Response-header name explaining why a `204` is retryable. Exposed via CORS
-/// (see [`cors_layer`]) so a browser CofheSDK can read it.
-const RETRY_REASON_HEADER: &str = "x-cofhe-retry-reason";
-
-/// Build a retryable `204 No Content` carrying the retry-reason header. The
-/// CofheSDK treats a submit-phase 204 as "retry" (re-submits ~1s, up to a
-/// 5-min budget); the header lets a future release distinguish the cause.
+/// Build a retryable `204 No Content`. The CofheSDK treats a submit-phase 204
+/// as "retry" (re-submits after a short wait, up to a 5-min budget).
+///
+/// The 204 carries no reason on purpose: naming overload would tell a flooder
+/// that the service as a whole is degraded. No CofheSDK release read the old
+/// `x-cofhe-retry-reason` header.
+///
+/// Load shedding itself still shows: a shed 204 answers at once, and it runs
+/// before the ACP and commitment checks, so a request that would be denied gets
+/// a 204 instead of its 4xx while the service sheds. v1 still answers
+/// `503 overloaded`.
 fn retryable_204(reason: RetryReason) -> Response {
     let mut resp = StatusCode::NO_CONTENT.into_response();
-    resp.headers_mut().insert(
-        HeaderName::from_static(RETRY_REASON_HEADER),
-        HeaderValue::from_static(reason.as_str()),
-    );
-    // The status alone cannot tell overload from ct-not-ready from
-    // commitment-pending; the metric label is what separates them.
+    // The metric label is the only place that tells overload from ct-not-ready
+    // from commitment-pending.
     resp.extensions_mut().insert(Outcome::new(reason.as_str()));
     resp
 }
@@ -1138,8 +1133,8 @@ async fn enforce_acp(
 ///
 /// A missing commitment (enforce mode) is surfaced as a **retryable** condition
 /// — the same class as "ct not ready" — encoded per API version (see
-/// [`ApiVersion::retryable`]): v2 gets the bodyless `204` +
-/// `x-cofhe-retry-reason: commitment_pending`, v1 gets `428` + a JSON body.
+/// [`ApiVersion::retryable`]): v2 gets the bodyless `204`, v1 gets `428` + a
+/// JSON body.
 /// Today's SDK just re-submits, which is exactly the bounded retry we want for
 /// a commitment that's still propagating.
 ///
@@ -1953,12 +1948,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.status(), 204, "absent commitment should be retryable 204");
-        assert_eq!(
-            r.headers()
-                .get("x-cofhe-retry-reason")
-                .and_then(|v| v.to_str().ok()),
-            Some("commitment_pending"),
-            "204 must carry the machine-readable retry reason"
+        assert!(
+            r.headers().get("x-cofhe-retry-reason").is_none(),
+            "a 204 must not tell the caller why it is retryable"
         );
     }
 
@@ -2214,12 +2206,7 @@ mod tests {
             204,
             "sealoutput must enforce the commitment gate"
         );
-        assert_eq!(
-            r.headers()
-                .get("x-cofhe-retry-reason")
-                .and_then(|v| v.to_str().ok()),
-            Some("commitment_pending"),
-        );
+        assert!(r.headers().get("x-cofhe-retry-reason").is_none());
     }
 
     #[tokio::test]
@@ -2330,7 +2317,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
 
         // v2 sheds with a bodyless 204 — the only status CofheSDK retries on —
-        // carrying the machine-readable retry reason.
+        // that looks the same as "not ready yet".
         let r2 = client
             .post(format!("{base}/v2/decrypt"))
             .json(&serde_json::json!({ "ct_tempkey": typed_handle(4), "host_chain_id": 420105u64 }))
@@ -2338,12 +2325,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r2.status().as_u16(), 204, "v2 overflow must shed with 204");
-        assert_eq!(
-            r2.headers()
-                .get("x-cofhe-retry-reason")
-                .and_then(|v| v.to_str().ok()),
-            Some("overloaded"),
-            "shed 204 must carry its machine-readable retry reason"
+        assert!(
+            r2.headers().get("x-cofhe-retry-reason").is_none(),
+            "a shed 204 must not say the server is overloaded"
         );
         // Read the body only after the header check — `.text()` consumes `r2`.
         assert_eq!(r2.text().await.unwrap(), "", "v2 204 must carry no body");
@@ -3770,9 +3754,9 @@ mod tests {
         );
     }
 
-    /// The reason a `204` is retryable is invisible in the status code — every
-    /// shed looks alike. The outcome label is what separates them, and it comes
-    /// from the same `RetryReason` the response header carries.
+    /// The reason a `204` is retryable is invisible to the caller — every 204
+    /// looks alike. The outcome label is the only place the `RetryReason`
+    /// survives.
     #[tokio::test]
     async fn metrics_decrypt_outcome_separates_retryable_204s() {
         let server = MockServer::start().await;
