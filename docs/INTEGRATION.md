@@ -65,3 +65,13 @@ code and nothing else. v2 returns `{ "error": "<code>" }`. v1 also repeats the
 code as `error_message`, the key old v1 clients surface. Internal detail stays
 in the server log. Some codes are retryable and some are terminal. The codes
 and how they map to HTTP are in `src/error.rs` and `src/http.rs`.
+
+| Status | Meaning | Retry? |
+|---|---|---|
+| 200 | The result. | No need. |
+| 204 (v2) | Not ready yet, or a temporary condition. No body and no reason. | Yes. Send the same request again, with a growing wait and jitter. |
+| 400, 401, 403, 404, 422 | Problem with the request or its permission (`bad_request`, `acp_denied`, `acp_expired`, `not_publicly_allowed`, `ct_not_found`, `unsupported_type`, …). | No. A caller that knows a grant is on its way may retry an access denial inside its own time window. |
+| 428 (v1) | Not ready yet. | Yes. |
+| 500 | Server fault. | No. |
+| 502 | The ciphertext does not match its handle (`commitment_mismatch`, `ct_type_mismatch`, `ct_zone_mismatch`). | No. |
+| 502, 504, 503 (v1) | Other codes: a temporary failure. | A client may retry with backoff. |
