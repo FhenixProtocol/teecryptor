@@ -1019,9 +1019,13 @@ impl RetryReason {
 /// Build a retryable `204 No Content`. The CofheSDK treats a submit-phase 204
 /// as "retry" (re-submits ~1s, up to a 5-min budget).
 ///
-/// The 204 carries no reason on purpose. Overload must look the same as "not
-/// ready yet", or a flooder can see that the service as a whole is degraded.
-/// No CofheSDK release read the old `x-cofhe-retry-reason` header.
+/// The 204 carries no reason on purpose: naming overload would tell a flooder
+/// that the service as a whole is degraded. No CofheSDK release read the old
+/// `x-cofhe-retry-reason` header.
+///
+/// Load shedding itself still shows: the shed runs before the ACP and
+/// commitment checks, so a request that would be denied gets a 204 instead of
+/// its 4xx while the service sheds, and v1 still answers `503 overloaded`.
 fn retryable_204(reason: RetryReason) -> Response {
     let mut resp = StatusCode::NO_CONTENT.into_response();
     // The metric label is the only place that tells overload from ct-not-ready
@@ -1128,8 +1132,8 @@ async fn enforce_acp(
 ///
 /// A missing commitment (enforce mode) is surfaced as a **retryable** condition
 /// — the same class as "ct not ready" — encoded per API version (see
-/// [`ApiVersion::retryable`]): v2 gets the bodyless `204` +
-/// `x-cofhe-retry-reason: commitment_pending`, v1 gets `428` + a JSON body.
+/// [`ApiVersion::retryable`]): v2 gets the bodyless `204`, v1 gets `428` + a
+/// JSON body.
 /// Today's SDK just re-submits, which is exactly the bounded retry we want for
 /// a commitment that's still propagating.
 ///
@@ -3749,9 +3753,9 @@ mod tests {
         );
     }
 
-    /// The reason a `204` is retryable is invisible in the status code — every
-    /// shed looks alike. The outcome label is what separates them, and it comes
-    /// from the same `RetryReason` the response header carries.
+    /// The reason a `204` is retryable is invisible to the caller — every 204
+    /// looks alike. The outcome label is the only place the `RetryReason`
+    /// survives.
     #[tokio::test]
     async fn metrics_decrypt_outcome_separates_retryable_204s() {
         let server = MockServer::start().await;
