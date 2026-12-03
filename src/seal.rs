@@ -27,7 +27,8 @@
 //!   handle it requested (out-of-band, since the wire format does not
 //!   carry the handle inside the sealed payload — matching cofhe).
 
-use dryoc::dryocbox::{DryocBox, KeyPair, NewByteArray, Nonce, PublicKey};
+use dryoc::dryocbox::{DryocBox, Nonce, PublicKey, StackKeyPair};
+use dryoc::types::NewByteArray;
 use thiserror::Error;
 
 /// Bytes the caller needs to decrypt the sealed output:
@@ -55,13 +56,11 @@ pub enum SealError {
     /// `sealingKey` was not exactly 32 bytes after hex decode.
     #[error("sealingKey must be 32 bytes, got {0}")]
     BadKeyLength(usize),
-    /// `sealingKey` is a known-degenerate Curve25519 point (currently:
-    /// all-zero). Treating it as a valid pubkey produces a constant /
-    /// attacker-known shared secret, which would let the attacker decrypt.
+    /// `sealingKey` is a low-order Curve25519 point, the all-zero key among
+    /// them. The shared secret is then all zero, so anyone could open the box.
     #[error("sealingKey is a degenerate (low-order) Curve25519 point")]
     DegenerateKey,
-    /// The underlying NaCl `crypto_box` call failed. Should not happen with
-    /// valid inputs; if it does, treat as an internal fault.
+    /// The underlying NaCl `crypto_box` call failed: an internal fault.
     #[error("crypto_box encryption failed: {0}")]
     EncryptFailed(String),
 }
@@ -70,9 +69,8 @@ pub enum SealError {
 /// `encrypt_for_user`. Generates a fresh ephemeral keypair and nonce per call.
 ///
 /// `recipient_public_key` must be exactly 32 bytes (a Curve25519 public key).
-/// This function rejects the all-zero pubkey as a defense-in-depth check; full
-/// low-order point screening is not performed (matches dryoc/libsodium
-/// behavior).
+/// A low-order key is [`SealError::DegenerateKey`]. cofhe's dryoc 0.6 has no
+/// such check and seals to every low-order key.
 pub fn seal_to_user(
     recipient_public_key: &[u8],
     plaintext: &[u8],
@@ -80,28 +78,18 @@ pub fn seal_to_user(
     if recipient_public_key.len() != 32 {
         return Err(SealError::BadKeyLength(recipient_public_key.len()));
     }
-    // Reject the all-zero pubkey explicitly. dryoc/libsodium accepts it and
-    // would produce a deterministic shared secret an attacker can reproduce —
-    // and in cofhe parlance this would be a "permit with no real recipient".
-    // Stricter low-order point screening (per X25519 spec Appendix A) would
-    // catch a handful of other malicious inputs; not implemented here because
-    // dryoc itself doesn't, and we want byte-identical behavior with cofhe.
-    if recipient_public_key.iter().all(|&b| b == 0) {
-        return Err(SealError::DegenerateKey);
-    }
-
-    let ephemeral_keypair = KeyPair::gen();
-    let nonce = Nonce::gen();
+    let ephemeral_keypair = StackKeyPair::generate();
+    let nonce = Nonce::generate();
     seal_with(recipient_public_key, plaintext, &ephemeral_keypair, &nonce)
 }
 
 /// The deterministic half of [`seal_to_user`]: the caller supplies the
 /// ephemeral keypair and nonce. It is split out so a known-answer test can pin
-/// the exact sealed bytes. `recipient_public_key` must already be checked.
+/// the exact sealed bytes. `recipient_public_key` must already be 32 bytes.
 fn seal_with(
     recipient_public_key: &[u8],
     plaintext: &[u8],
-    ephemeral_keypair: &KeyPair,
+    ephemeral_keypair: &StackKeyPair,
     nonce: &Nonce,
 ) -> Result<SealedOutput, SealError> {
     // The length check in `seal_to_user` guarantees TryFrom succeeds; the
@@ -116,7 +104,13 @@ fn seal_with(
         &recipient_pk,
         &ephemeral_keypair.secret_key,
     )
-    .map_err(|e| SealError::EncryptFailed(e.to_string()))?;
+    .map_err(|e| match e {
+        // dryoc's check for a low-order key: the shared secret is all zero.
+        dryoc::Error::InvalidKey {
+            context: dryoc::ErrorContext::Curve25519PublicKey,
+        } => SealError::DegenerateKey,
+        e => SealError::EncryptFailed(e.to_string()),
+    })?;
 
     Ok(SealedOutput {
         data: dryocbox.to_vec(),
@@ -142,7 +136,7 @@ mod tests {
         // The caller generates an X25519 keypair, hands the public key to
         // Teecryptor as `sealingKey`, and decrypts the response with the
         // secret half. We simulate that here.
-        let caller = KeyPair::gen();
+        let caller = StackKeyPair::generate();
         let plaintext = b"hello teecryptor, this is the plaintext from a real decrypt";
 
         let sealed = seal_to_user(pk_bytes(&caller.public_key), plaintext).expect("seal");
@@ -172,11 +166,34 @@ mod tests {
         }
     }
 
+    /// libsodium's blocklist of low-order Curve25519 encodings
+    /// (`crypto_scalarmult/curve25519/ref10`), each also with bit 255 set,
+    /// which X25519 ignores: the shared secret with any of them is all zero,
+    /// so anyone could open the box. A check of the bytes alone misses the
+    /// bit-255 forms, such as `00…0080`.
     #[test]
-    fn rejects_zero_pubkey() {
-        let zero = [0u8; 32];
-        let err = seal_to_user(&zero, b"x").unwrap_err();
-        assert!(matches!(err, SealError::DegenerateKey), "got {err:?}");
+    fn rejects_low_order_pubkeys() {
+        for key in [
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "0100000000000000000000000000000000000000000000000000000000000000",
+            "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+            "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+            "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        ] {
+            let low = hex::decode(key).unwrap();
+            let mut high = low.clone();
+            high[31] |= 0x80;
+            for key in [low, high] {
+                let err = seal_to_user(&key, b"x").unwrap_err();
+                assert!(
+                    matches!(err, SealError::DegenerateKey),
+                    "{}: got {err:?}",
+                    hex::encode(&key)
+                );
+            }
+        }
     }
 
     #[test]
@@ -184,7 +201,7 @@ mod tests {
         // Two seals to the same recipient should produce different ephemeral
         // public keys + nonces (so reuse-of-nonce attacks against XSalsa20 are
         // not possible across requests).
-        let caller = KeyPair::gen();
+        let caller = StackKeyPair::generate();
         let pk = pk_bytes(&caller.public_key);
         let a = seal_to_user(pk, b"a").unwrap();
         let b = seal_to_user(pk, b"a").unwrap();
@@ -226,7 +243,7 @@ mod tests {
         );
 
         let sk = hex::decode(EPHEMERAL_SK).unwrap();
-        let ephemeral = KeyPair::from_secret_key(sk.as_slice().try_into().unwrap());
+        let ephemeral = StackKeyPair::from_secret_key(sk.as_slice().try_into().unwrap());
         let nonce = Nonce::try_from(hex::decode(NONCE).unwrap().as_slice()).unwrap();
         let recipient_pk = hex::decode(RECIPIENT_PK).unwrap();
         let message = hex::decode(MESSAGE).unwrap();
@@ -240,7 +257,7 @@ mod tests {
 
     #[test]
     fn output_byte_lengths_match_nacl() {
-        let caller = KeyPair::gen();
+        let caller = StackKeyPair::generate();
         let plaintext = vec![0u8; 100];
         let sealed = seal_to_user(pk_bytes(&caller.public_key), &plaintext).unwrap();
         assert_eq!(sealed.public_key.len(), 32, "X25519 public key is 32 bytes");
