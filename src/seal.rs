@@ -92,15 +92,27 @@ pub fn seal_to_user(
 
     let ephemeral_keypair = KeyPair::gen();
     let nonce = Nonce::gen();
+    seal_with(recipient_public_key, plaintext, &ephemeral_keypair, &nonce)
+}
 
-    // The length check above guarantees TryFrom succeeds; the .expect is
-    // unreachable in practice but kept rather than `unwrap` for grep-ability.
+/// The deterministic half of [`seal_to_user`]: the caller supplies the
+/// ephemeral keypair and nonce. It is split out so a known-answer test can pin
+/// the exact sealed bytes. `recipient_public_key` must already be checked.
+fn seal_with(
+    recipient_public_key: &[u8],
+    plaintext: &[u8],
+    ephemeral_keypair: &KeyPair,
+    nonce: &Nonce,
+) -> Result<SealedOutput, SealError> {
+    // The length check in `seal_to_user` guarantees TryFrom succeeds; the
+    // .expect is unreachable in practice but kept rather than `unwrap` for
+    // grep-ability.
     let recipient_pk = PublicKey::try_from(recipient_public_key)
         .expect("recipient_public_key length already checked");
 
     let dryocbox = DryocBox::encrypt_to_vecbox(
         plaintext,
-        &nonce,
+        nonce,
         &recipient_pk,
         &ephemeral_keypair.secret_key,
     )
@@ -180,6 +192,50 @@ mod tests {
         assert_ne!(a.nonce, b.nonce, "nonce reused");
         // And the sealed payloads MUST be different (different keys/nonces).
         assert_ne!(a.data, b.data, "sealed payload reused");
+    }
+
+    /// Pins the exact sealed bytes for a fixed ephemeral key, recipient key,
+    /// nonce and message, so a dryoc upgrade cannot change the wire output
+    /// unnoticed. The inputs and the expected box are NaCl's `crypto_box`
+    /// test vector (`tests/box.c`; Bernstein, "Cryptography in NaCl",
+    /// section 10). `data` is in libsodium's `crypto_box_easy` layout: the
+    /// 16-byte tag, then the ciphertext.
+    #[test]
+    fn sealed_bytes_match_nacl_known_answer() {
+        const EPHEMERAL_SK: &str =
+            "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a";
+        const EPHEMERAL_PK: &str =
+            "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a";
+        const RECIPIENT_PK: &str =
+            "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f";
+        const NONCE: &str = "69696ee955b62b73cd62bda875fc73d68219e0036b7a0b37";
+        const MESSAGE: &str = concat!(
+            "be075fc53c81f2d5cf141316ebeb0c7b5228c52a4c62cbd44b66849b64244ffc",
+            "e5ecbaaf33bd751a1ac728d45e6c61296cdc3c01233561f41db66cce314adb31",
+            "0e3be8250c46f06dceea3a7fa1348057e2f6556ad6b1318a024a838f21af1fde",
+            "048977eb48f59ffd4924ca1c60902e52f0a089bc76897040e082f93776384864",
+            "5e0705",
+        );
+        const SEALED: &str = concat!(
+            "f3ffc7703f9400e52a7dfb4b3d3305d9",
+            "8e993b9f48681273c29650ba32fc76ce48332ea7164d96a4476fb8c531a1186a",
+            "c0dfc17c98dce87b4da7f011ec48c97271d2c20f9b928fe2270d6fb863d51738",
+            "b48eeee314a7cc8ab932164548e526ae90224368517acfeabd6bb3732bc0e9da",
+            "99832b61ca01b6de56244a9e88d5f9b37973f622a43d14a6599b1f654cb45a74",
+            "e355a5",
+        );
+
+        let sk = hex::decode(EPHEMERAL_SK).unwrap();
+        let ephemeral = KeyPair::from_secret_key(sk.as_slice().try_into().unwrap());
+        let nonce = Nonce::try_from(hex::decode(NONCE).unwrap().as_slice()).unwrap();
+        let recipient_pk = hex::decode(RECIPIENT_PK).unwrap();
+        let message = hex::decode(MESSAGE).unwrap();
+
+        let sealed = seal_with(&recipient_pk, &message, &ephemeral, &nonce).expect("seal");
+
+        assert_eq!(hex::encode(&sealed.data), SEALED);
+        assert_eq!(hex::encode(&sealed.public_key), EPHEMERAL_PK);
+        assert_eq!(hex::encode(&sealed.nonce), NONCE);
     }
 
     #[test]
