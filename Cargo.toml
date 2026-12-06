@@ -18,7 +18,7 @@ publish = false
 # `cargo update -p <crate>`.
 [dependencies]
 tfhe = { version = "=1.5.1", features = ["boolean", "shortint", "integer"] }
-zeroize = "=1.8.2"
+zeroize = "=1.9.2"
 thiserror = "=1.0.69"
 primitive-types = "=0.13.1"
 serde = { version = "=1.0.228", features = ["derive"] }
@@ -51,11 +51,15 @@ rustls = { version = "=0.23.46", features = ["ring"] }
 # cofhe's dispatcher version so the same Permission struct shape is on the wire.
 alloy = { version = "=1.8.3", features = ["json", "json-rpc", "providers", "contract", "transport-http", "rpc-types-eth", "sol-types", "signer-local"] }
 # NaCl crypto_box (X25519 + XSalsa20-Poly1305) for sealing decrypt output back
-# to the caller's pubkey. Pinned to cofhe dispatcher's version so the sealed
-# bytes are byte-identical across services — same caller-side decrypt code
-# works against both. We don't enable the `nightly` SIMD feature (cofhe does)
-# because Teecryptor builds on stable; the wire output is unaffected.
-dryoc = "=0.6.2"
+# to the caller's pubkey. The sealed bytes must match cofhe dispatcher's
+# (dryoc 0.6), so the same caller-side decrypt code works against both. The
+# known-answer test in src/seal.rs pins those bytes, so this version can move
+# ahead of cofhe's for keys an honest X25519 keygen produces. For keys outside
+# the prime-order subgroup they differ: 2.x rejects low-order keys and seals the
+# others as libsodium does, where 0.6 sealed both non-standardly.
+# We don't enable the `nightly` SIMD feature (cofhe does) because Teecryptor
+# builds on stable; the wire output is unaffected.
+dryoc = "=2.0.2"
 tiny-keccak = { version = "=2.0.2", features = ["keccak"] }
 lru = "=0.16.4"
 chrono = { version = "=0.4.44", features = ["clock"] }
