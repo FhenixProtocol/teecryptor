@@ -111,11 +111,10 @@ struct Config {
     /// it is NOT in the image's env-override allowlist, since prod pins the
     /// port via EXPOSE + the firewall rule.
     metrics_addr: String,
-    /// When `true`, `/decrypt` and `/sealoutput` gate on the ACL: a request
-    /// carrying an ACP is checked with `isAllowedWithPermission`, one without it
-    /// takes the `isPubliclyAllowed` path. An absent ACP is therefore not by
-    /// itself a rejection. When `false`, the ACP field is ignored even if
-    /// supplied.
+    /// When `true`, `/decrypt` and `/sealoutput` gate on the ACL. `/sealoutput`
+    /// checks its ACP with `isAllowedWithPermission`. `/decrypt` checks
+    /// `isPubliclyAllowed` and never reads an ACP, so only publicly allowed
+    /// handles leave unsealed. When `false`, neither check runs.
     ///
     /// Baked per-env (`env_policy`) on the real boot path — every baked env sets
     /// it `true`; mock builds still read `REQUIRE_PERMIT` from the environment so
