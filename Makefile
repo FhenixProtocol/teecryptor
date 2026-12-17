@@ -16,7 +16,7 @@
 
 ARTIFACTS_PROJECT ?= fhenix-artifacts-registry
 KEYS_PROJECT      ?= teecryptor-sa-1
-COMPUTE_PROJECT   ?= teecryptor-tdx
+COMPUTE_PROJECT   ?=
 REGION            ?= europe-west4
 # Image lives in the shared artifact registry; every env's VM pulls the same digest.
 IMAGE             ?= $(REGION)-docker.pkg.dev/$(ARTIFACTS_PROJECT)/teecryptor/teecryptor

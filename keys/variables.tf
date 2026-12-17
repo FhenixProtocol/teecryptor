@@ -5,7 +5,7 @@ variable "keys_project_id" {
 
 variable "compute_project_id" {
   type        = string
-  description = "GCP project where the TDX VM runs (teecryptor-tdx). The CEL pins this — only attestations from VMs in this project are accepted, so a VM in any other project is rejected by STS."
+  description = "GCP project where the TDX VM runs. The CEL pins this — only attestations from VMs in this project are accepted, so a VM in any other project is rejected by STS."
 }
 
 variable "image_digest" {
