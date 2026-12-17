@@ -22,7 +22,7 @@ zeroize = "=1.9.2"
 thiserror = "=1.0.69"
 primitive-types = "=0.13.1"
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = "=1.0.150"
+serde_json = "=1.0.157"
 # Parses the per-environment security policy baked into the image via
 # include_str! (src/envs/<env>.toml). Compiled in, so the policy bytes are part
 # of the attested image digest — not runtime-mutable. See src/env_policy.rs.
