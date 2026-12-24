@@ -228,7 +228,7 @@ async fn handle_decrypt_v2_submit(
         &state,
         &handle,
         req.host_chain_id,
-        req.acp.as_ref(),
+        None,
         &Uuid::parse_str(&request_id).unwrap(),
         api,
         &labels,
@@ -595,8 +595,9 @@ const DECRYPT_ROUTES: [&str; 4] = ["/decrypt", "/sealoutput", "/v2/decrypt", "/v
 /// signature selector the SDK sets, e.g. `"evm"`). CofheSDK calls Teecryptor
 /// cross-origin from a browser, so the preflight must pass.
 ///
-/// Any origin is safe: no credentials are involved (auth is the ACP in the
-/// request body, not a cookie), and CORS is not a server-side trust boundary
+/// Any origin is safe: no credentials are involved (`/sealoutput` reads its
+/// ACP from the request body and `/decrypt` asks the chain; neither uses a
+/// cookie), and CORS is not a server-side trust boundary
 /// here (non-browser clients ignore it entirely and ACP verification runs
 /// regardless of origin). The header name is inlined rather than shared with
 /// `parse_v_format` to keep this change self-contained.
@@ -621,12 +622,13 @@ struct DecryptRequest {
     /// Caller's host chain id (per cofhe convention). Required — axum returns
     /// 422 if missing from JSON.
     host_chain_id: u64,
-    /// Optional ACP (see [`AcpData`]). When ACL enforcement is enabled
-    /// and this is absent, `/decrypt` takes the public-allowance path
-    /// (`isPubliclyAllowed`) and returns 403 if the handle isn't publicly
-    /// decryptable.
+    /// Never authorizes anything: `/decrypt` returns the plaintext unsealed, so
+    /// an ACP here would work as a bearer token for whoever holds a copy. The
+    /// handle must be publicly allowed (`isPubliclyAllowed`) or the request is
+    /// a 403. The contents are discarded unparsed; only presence is kept, as a
+    /// metric label that shows which callers still send one.
     #[serde(default)]
-    acp: Option<AcpData>,
+    acp: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Serialize)]
@@ -1040,9 +1042,10 @@ fn retryable_204(reason: RetryReason) -> Response {
     resp
 }
 
-/// Run ACP verification for one request. Returns `Some(response)` to
-/// short-circuit the handler with an error; `None` means the ACP checked
-/// out and the handler can continue. Takes the pre-parsed `handle_u256` (see
+/// Run the ACL gate for one request: the permit check with an ACP, the
+/// public-allowance check without one. Returns `Some(response)` to
+/// short-circuit the handler with an error; `None` means the gate passed
+/// and the handler can continue. Takes the pre-parsed `handle_u256` (see
 /// [`Handle::u256`]) plus raw fields so `/decrypt` and `/sealoutput` can both
 /// call it with their own request shapes.
 async fn enforce_acp(
@@ -1054,9 +1057,10 @@ async fn enforce_acp(
     request_id: &Uuid,
     api: ApiVersion,
 ) -> Option<Response> {
-    // ACP present -> isAllowedWithPermission. No ACP -> isPubliclyAllowed
-    // (the public-decrypt path). Denial maps to 401 for a presented-but-rejected
-    // ACP, 403 for a handle that simply isn't publicly decryptable.
+    // `/sealoutput` always passes its ACP -> isAllowedWithPermission. `/decrypt`
+    // always passes `None` -> isPubliclyAllowed, whatever the caller sent.
+    // Denial maps to 401 for a rejected ACP, 403 for a handle that isn't
+    // publicly decryptable.
     let (result, denied) = match acp {
         Some(acp) => (
             verify_via_taskmanager(cfg, acp, handle_u256, host_chain_id).await,
@@ -1650,7 +1654,7 @@ async fn handle_decrypt(
         &state,
         &handle,
         req.host_chain_id,
-        req.acp.as_ref(),
+        None,
         &request_id,
         api,
         &labels,
@@ -2231,18 +2235,8 @@ mod tests {
         // request.
         let (acp_rpc, _) = crate::test_support::spawn_json_rpc_mock(CT_ABSENT_B32).await; // false
         let (commit_rpc, _) = crate::test_support::spawn_json_rpc_mock(CT_ABSENT_B32).await; // absent
-        let mut chains = std::collections::HashMap::new();
-        chains.insert(
-            TEST_CHAIN_ID,
-            crate::permit::ChainConfig::new(
-                acp_rpc,
-                alloy::primitives::address!("00000000000000000000000000000000000000aa"),
-                Duration::from_secs(5),
-            )
-            .expect("valid rpc_url"),
-        );
         let state = AppState::new(keystore(), ct_source("http://127.0.0.1:1"), None)
-            .with_acp_verifier(ChainsVerifierConfig { chains })
+            .with_acp_verifier(acp_verifier(acp_rpc, Duration::from_secs(5)))
             .with_commitment_verifier(commitment_verifier(commit_rpc));
         state.set_ready();
         let base = spawn(state).await;
@@ -2900,13 +2894,18 @@ mod tests {
     /// BEFORE any RPC call lands (missing ACP, missing chain id, malformed
     /// handle).
     fn acp_verifier_unreachable() -> ChainsVerifierConfig {
+        acp_verifier("http://127.0.0.1:1".into(), Duration::from_millis(500))
+    }
+
+    /// Build a [`ChainsVerifierConfig`] that serves [`TEST_CHAIN_ID`] from `rpc_url`.
+    fn acp_verifier(rpc_url: String, timeout: Duration) -> ChainsVerifierConfig {
         let mut chains = std::collections::HashMap::new();
         chains.insert(
             TEST_CHAIN_ID,
             crate::permit::ChainConfig::new(
-                "http://127.0.0.1:1".into(),
+                rpc_url,
                 alloy::primitives::address!("00000000000000000000000000000000000000aa"),
-                Duration::from_millis(500),
+                timeout,
             )
             .expect("valid rpc_url"),
         );
@@ -2926,36 +2925,6 @@ mod tests {
         let r = reqwest::Client::new()
             .post(format!("{base}/decrypt"))
             .json(&serde_json::json!({ "ct_tempkey": typed_handle(4) }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), 422);
-    }
-
-    #[tokio::test]
-    async fn decrypt_acp_without_chain_id_422() {
-        // A ACP is present but host_chain_id is missing → axum returns 422
-        // because host_chain_id is required in the request struct.
-        let state = AppState::new(keystore(), ct_source("http://127.0.0.1:1"), None)
-            .with_acp_verifier(acp_verifier_unreachable())
-            .with_metrics(Metrics::new([TEST_CHAIN_ID]));
-        state.set_ready();
-        let base = spawn(state).await;
-        let r = reqwest::Client::new()
-            .post(format!("{base}/decrypt"))
-            .json(&serde_json::json!({
-                "ct_tempkey": typed_handle(4),
-                "acp": {
-                    "issuer": "0x0000000000000000000000000000000000000001",
-                    "expiration": 10_000_000_000u64,
-                    "recipient": "0x0000000000000000000000000000000000000000",
-                    "validatorId": 0,
-                    "validatorContract": "0x0000000000000000000000000000000000000000",
-                    "issuerSignature": "00",
-                    "recipientSignature": "",
-                    "sealingKey": "0x"
-                }
-            }))
             .send()
             .await
             .unwrap();
@@ -3001,9 +2970,6 @@ mod tests {
         state.set_ready();
         let base = spawn(state).await;
         // A bogus ACP travels alongside the ct_tempkey. Should be ignored.
-        // issuerSignature / recipientSignature must be valid hex (even empty) so
-        // AcpData deserializes; the bad addresses/issuer are only checked if
-        // the verifier is actually consulted (which it isn't here).
         let r = reqwest::Client::new()
             .post(format!("{base}/decrypt"))
             .json(&serde_json::json!({
@@ -3021,40 +2987,78 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn decrypt_acp_required_rpc_unreachable_502() {
-        // ACP + chain_id present, but the verifier's RPC URL doesn't accept
-        // connections → handler maps to 502 acp_verifier_error.
+    async fn decrypt_presented_acp_does_not_unlock_a_non_public_handle() {
+        // The chain answers `false` to every call. A request that carries an ACP
+        // must still be judged on public allowance alone: 403
+        // `not_publicly_allowed`, never the 401 `acp_denied` of the permit path.
+        let (rpc, _) = crate::test_support::spawn_json_rpc_mock(CT_ABSENT_B32).await;
         let state = AppState::new(keystore(), ct_source("http://127.0.0.1:1"), None)
-            .with_acp_verifier(acp_verifier_unreachable())
-            .with_metrics(Metrics::new([TEST_CHAIN_ID]));
+            .with_acp_verifier(acp_verifier(rpc, Duration::from_secs(5)));
+        state.set_ready();
+        let base = spawn(state).await;
+        for route in ["/decrypt", "/v2/decrypt"] {
+            let r = reqwest::Client::new()
+                .post(format!("{base}{route}"))
+                .json(&serde_json::json!({
+                    "ct_tempkey": typed_handle(4),
+                    "host_chain_id": TEST_CHAIN_ID,
+                    "acp": acp_with_sealing_key("0x")
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 403, "{route}");
+            let body: serde_json::Value = r.json().await.unwrap();
+            assert_eq!(body["error"], "not_publicly_allowed", "{route}");
+        }
+    }
+
+    #[tokio::test]
+    async fn decrypt_public_handle_ignores_a_presented_acp() {
+        // The chain answers `true`: the handle is public. A caller that still
+        // sends an `acp`, of any shape, gets the plaintext.
+        const ABI_TRUE: &str = "0x0000000000000000000000000000000000000000000000000000000000000001";
+        let server = mock_get_ct(serde_json::json!({
+            "data": format!("0x{}", hex::encode(u32_ct_bytes(42))),
+            "uint_type": 4, "security_zone": 0, "compact": false, "gzipped": true
+        }))
+        .await;
+        let (rpc, _) = crate::test_support::spawn_json_rpc_mock(ABI_TRUE).await;
+        let state = AppState::new(keystore(), ct_source(&server.uri()), None)
+            .with_acp_verifier(acp_verifier(rpc, Duration::from_secs(5)));
         state.set_ready();
         let base = spawn(state).await;
         let r = reqwest::Client::new()
             .post(format!("{base}/decrypt"))
             .json(&serde_json::json!({
                 "ct_tempkey": typed_handle(4),
-                "host_chain_id": 420105u64,
-                "acp": {
-                    "issuer": "0x0000000000000000000000000000000000000001",
-                    "expiration": 10_000_000_000u64,
-                    "recipient": "0x0000000000000000000000000000000000000000",
-                    "validatorId": 0,
-                    "validatorContract": "0x0000000000000000000000000000000000000000",
-                    // Length-correct (65-byte) garbage signature — passes parsing,
-                    // fails verification (but verification happens on the contract
-                    // side, which we'll never reach because the RPC is dead).
-                    "issuerSignature": format!("0x{}", "00".repeat(65)),
-                    "recipientSignature": "",
-                    "sealingKey": "0x"
-                }
+                "host_chain_id": TEST_CHAIN_ID,
+                "acp": "not an acp"
             }))
             .send()
             .await
             .unwrap();
-        // 502 or 504 depending on whether the OS rejects the connect or it times
-        // out; both are valid mappings of "verifier unreachable".
-        let s = r.status().as_u16();
-        assert!(s == 502 || s == 504, "expected 502 or 504, got {s}");
+        assert_eq!(r.status(), 200);
+    }
+
+    #[tokio::test]
+    async fn sealoutput_acp_the_chain_rejects_is_401() {
+        // `/sealoutput` is the one route that honors an ACP. The chain answers
+        // `false` to `isAllowedWithPermission`, so the request stops at 401.
+        let (rpc, _) = crate::test_support::spawn_json_rpc_mock(CT_ABSENT_B32).await;
+        let state = AppState::new(keystore(), ct_source("http://127.0.0.1:1"), None)
+            .with_acp_verifier(acp_verifier(rpc, Duration::from_secs(5)));
+        state.set_ready();
+        let base = spawn(state).await;
+        let r = reqwest::Client::new()
+            .post(format!("{base}/sealoutput"))
+            .json(&not_ready_seal_body())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401);
+        let body: serde_json::Value = r.json().await.unwrap();
+        assert_eq!(body["error"], "acp_denied");
     }
 
     #[tokio::test]
@@ -3072,16 +3076,6 @@ mod tests {
             .json(&serde_json::json!({
                 "ct_tempkey": typed_handle(4),
                 "host_chain_id": 999_999u64, // not in the config
-                "acp": {
-                    "issuer": "0x0000000000000000000000000000000000000001",
-                    "expiration": 10_000_000_000u64,
-                    "recipient": "0x0000000000000000000000000000000000000000",
-                    "validatorId": 0,
-                    "validatorContract": "0x0000000000000000000000000000000000000000",
-                    "issuerSignature": format!("0x{}", "00".repeat(65)),
-                    "recipientSignature": "",
-                    "sealingKey": "0x"
-                }
             }))
             .send()
             .await
@@ -3813,10 +3807,8 @@ mod tests {
         );
     }
 
-    /// Which gate a decrypt went through: an ACP means
-    /// `isAllowedWithPermission`, none means the public-allowance path. The
-    /// outcome label already splits the two DENIALS (`acp_denied` vs
-    /// `not_publicly_allowed`); this is what tells the two SUCCESS paths apart.
+    /// Whether the caller sent an ACP. Both requests go through the
+    /// public-allowance gate; the label shows which callers still send one.
     #[tokio::test]
     async fn metrics_decrypt_labels_the_acp_presence() {
         let state = AppState::new(keystore(), ct_source("http://127.0.0.1:1"), None);

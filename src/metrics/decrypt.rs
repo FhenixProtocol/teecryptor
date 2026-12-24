@@ -79,12 +79,13 @@ impl DecryptLabels {
     }
 
     /// Record whether the caller presented an ACP — at handler entry, next to
-    /// the chain id, since it decides which gate the request goes through.
+    /// the chain id.
     ///
-    /// On `/decrypt` and `/v2/decrypt`, absent means the public-allowance path
-    /// (`isPubliclyAllowed`) instead of `isAllowedWithPermission`. On the
-    /// sealoutput routes there is no such path: absent is always a 400, since
-    /// the ACP is where the sealing key comes from.
+    /// On `/decrypt` and `/v2/decrypt` the ACP is never used: every request
+    /// takes the public-allowance path (`isPubliclyAllowed`), and the label
+    /// only shows which callers still send one. On the sealoutput routes the
+    /// ACP is the gate (`isAllowedWithPermission`) and absent is always a 400,
+    /// since the ACP is where the sealing key comes from.
     pub fn set_acp_presented(&self, presented: bool) {
         self.acp_presented.get_or_init(|| presented);
     }

@@ -159,9 +159,11 @@ booted process.
   contract is unreachable, because it may not exist in that deployment. Never
   reaching out is deliberate, not a fallback.
 - **On**: every decrypt and seal call consults the on-chain TaskManager on the
-  caller-supplied `host_chain_id`. A request that carries an ACP takes the
-  permit path; a request without one takes the **public-decrypt** path, which
-  allows only handles the issuer marked publicly decryptable. Either path denies
+  caller-supplied `host_chain_id`. A seal call takes the permit path: the ACP
+  must allow the handle, and the result leaves sealed to the ACP's key. A
+  decrypt call takes the **public-decrypt** path, which allows only handles the
+  issuer marked publicly decryptable. It ignores any ACP in the request, so a
+  copied ACP never yields an unsealed plaintext. Either path denies
   fail-closed. The contract calls are in `src/permit.rs`; the deny status codes
   are in `src/http.rs`.
 
