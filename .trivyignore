@@ -1,39 +1,11 @@
 # Trivy vulnerability exceptions. Each entry MUST carry a justification and a
 # revisit trigger. Keep this list minimal — it is a hole in the HIGH/CRITICAL gate.
 
-# CVE-2026-14456 — OpenSSL (libssl3) denial of service via unbounded memory.
-# Source: the distroless/cc-debian12 base image ships libssl3; Debian had no fixed
-# version as of 2026-08-20 (unfixable at build time).
-# Not reachable here: teecryptor is rustls-only (reqwest with rustls-tls,
-# default-features=false) and the dep tree has no openssl-sys/native-tls, so the
-# binary never links or calls libssl3 — it is dead base-image code.
-# Revisit: drop this line once deb12 publishes a fixed libssl3 (the real fix is to
-# move to an OpenSSL-free base — tracked separately).
-CVE-2026-14456
-
-# CVE-2026-84782 — OpenSSL (libssl3) information disclosure.
-# Source: the distroless/cc-debian12 base image ships libssl3 3.0.20-1~deb12u2;
-# Debian had no fixed version as of 2026-10-01 (unfixable at build time).
-# Not reachable here, for the same reason as CVE-2026-14456: teecryptor is
-# rustls-only and the dep tree has no openssl-sys/native-tls.
-# Revisit: drop this line once deb12 publishes a fixed libssl3, or at once if
-# openssl-sys or native-tls ever enters Cargo.lock.
-CVE-2026-84782
-
-# CVE-2026-136270 — glibc (libc6) privilege escalation in setuid programs, through
-# the OUTPUT_CHARSET environment variable.
-# Source: the distroless/cc-debian12 base image still ships libc6 2.36-9+deb12u14 as
-# of 2026-12-24; Debian fixed it in 2.36-9+deb12u15.
-# Not reachable here: the image has no setuid or setgid file and no shell, and the
-# launch policy does not let the operator set OUTPUT_CHARSET.
-# Revisit: drop this line once the base image ships deb12u15 or later.
-CVE-2026-136270
-
 # CVE-2026-146838 — glibc (libc6) buffer overflow in wcrtomb/wcsrtombs with the
 # CP1255 and CP1258 character sets.
-# Source: the same libc6; Debian had no fixed version as of 2026-12-24 (unfixable at
-# build time).
+# Source: the distroless/cc-debian13 base image ships libc6 2.41-12+deb13u6; Debian 13
+# had no fixed version as of 2026-12-24 (unfixable at build time).
 # Not reachable here: the binary imports no locale or wide-character function, and
 # the image does not ship the one locale that uses CP1255 (yi_US).
-# Revisit: drop this line once deb12 publishes a fixed libc6 and the base ships it.
+# Revisit: drop this line once deb13 publishes a fixed libc6 and the base ships it.
 CVE-2026-146838
