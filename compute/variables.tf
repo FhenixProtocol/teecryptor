@@ -1,6 +1,6 @@
 variable "compute_project_id" {
   type        = string
-  description = "GCP project where the TDX VM runs (the 'workload owner' side). Deploy target: teecryptor-tdx."
+  description = "GCP project where the TDX VM runs (the 'workload owner' side)."
 }
 
 variable "region" {
@@ -33,7 +33,7 @@ variable "image_digest" {
 
 variable "image_reference" {
   type        = string
-  description = "Full AR image reference WITHOUT digest, e.g. europe-west4-docker.pkg.dev/teecryptor-tdx/teecryptor/teecryptor"
+  description = "Full AR image reference WITHOUT digest, e.g. europe-west4-docker.pkg.dev/fhenix-artifacts-registry/teecryptor/teecryptor"
 }
 
 # --- Runtime config -----------------------------------------------------

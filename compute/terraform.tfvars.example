@@ -1,11 +1,11 @@
 # Copy to compute/terraform.tfvars (gitignored) and fill in.
 # Applied AFTER the image exists (the digest is pinned on both sides).
-compute_project_id = "teecryptor-tdx"
+compute_project_id = "fhenix-dev"
 region             = "europe-west4"
 zone               = "europe-west4-b"
 
 # Image (two-phase: build first, then pin the digest here AND in the partner CELs):
-image_reference = "europe-west4-docker.pkg.dev/teecryptor-tdx/teecryptor/teecryptor"
+image_reference = "europe-west4-docker.pkg.dev/fhenix-artifacts-registry/teecryptor/teecryptor"
 image_digest    = "sha256:REPLACE_WITH_DIGEST_FROM_CI_BUILD"
 
 # Baked-environment selector: staging | testnet | mainnet. The key SOURCE (partner

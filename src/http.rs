@@ -2189,9 +2189,9 @@ mod tests {
         // the two paths ever diverging on the commitment gate. Asserted on the
         // v2 route (bodyless 204 + reason header) for the same reason as
         // `v2_decrypt_commitment_absent_returns_204_with_reason`.
-        use dryoc::dryocbox::KeyPair;
+        use dryoc::dryocbox::StackKeyPair;
         use dryoc::types::Bytes;
-        let caller = KeyPair::gen();
+        let caller = StackKeyPair::generate();
         let sealing_key_hex = format!("0x{}", hex::encode(Bytes::as_slice(&caller.public_key)));
 
         let (rpc, _) = crate::test_support::spawn_json_rpc_mock(CT_ABSENT_B32).await;
@@ -3116,11 +3116,11 @@ mod tests {
 
     #[tokio::test]
     async fn sealoutput_happy_path_round_trips_to_caller_keypair() {
-        use dryoc::dryocbox::{DryocBox, KeyPair, Nonce, PublicKey};
+        use dryoc::dryocbox::{DryocBox, Nonce, PublicKey, StackKeyPair};
         use dryoc::types::Bytes;
 
         // 1) Caller generates an X25519 keypair off-line.
-        let caller = KeyPair::gen();
+        let caller = StackKeyPair::generate();
         let sealing_key_hex = format!("0x{}", hex::encode(Bytes::as_slice(&caller.public_key)));
 
         // 2) Teecryptor's ClientKey encrypts u32=42 — this is what ct-server
@@ -3183,10 +3183,10 @@ mod tests {
     /// `sealed_data/...` — the shape that makes Teecryptor a dispatcher drop-in.
     #[tokio::test]
     async fn v2_sealoutput_status_nests_sealed_for_sdk_parity() {
-        use dryoc::dryocbox::{DryocBox, KeyPair, Nonce, PublicKey};
+        use dryoc::dryocbox::{DryocBox, Nonce, PublicKey, StackKeyPair};
         use dryoc::types::Bytes;
 
-        let caller = KeyPair::gen();
+        let caller = StackKeyPair::generate();
         let sealing_key_hex = format!("0x{}", hex::encode(Bytes::as_slice(&caller.public_key)));
 
         let ctbytes = u32_ct_bytes(42);
@@ -3324,9 +3324,9 @@ mod tests {
     #[tokio::test]
     async fn sealoutput_accepts_ct_tempkey() {
         // Canonical field name ct_tempkey works correctly.
-        use dryoc::dryocbox::KeyPair;
+        use dryoc::dryocbox::StackKeyPair;
         use dryoc::types::Bytes;
-        let caller = KeyPair::gen();
+        let caller = StackKeyPair::generate();
         let sealing_key_hex = format!("0x{}", hex::encode(Bytes::as_slice(&caller.public_key)));
 
         let ctbytes = u32_ct_bytes(7);
@@ -3356,9 +3356,9 @@ mod tests {
     async fn sealoutput_missing_chain_id_422() {
         // host_chain_id is now required in SealOutputRequest; axum returns 422
         // (Unprocessable Entity) when it's missing from the JSON body.
-        use dryoc::dryocbox::KeyPair;
+        use dryoc::dryocbox::StackKeyPair;
         use dryoc::types::Bytes;
-        let caller = KeyPair::gen();
+        let caller = StackKeyPair::generate();
         let sealing_key_hex = format!("0x{}", hex::encode(Bytes::as_slice(&caller.public_key)));
 
         let state = AppState::new(keystore(), ct_source("http://127.0.0.1:1"), None)

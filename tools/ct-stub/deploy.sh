@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the ct-stub on a tiny in-VPC VM in teecryptor-tdx, serving the committed
+# Deploy the ct-stub on a tiny in-VPC VM in $PROJECT, serving the committed
 # cofhe corpus over POST /GetCT (:9450) for the on-TDX real-decrypt test.
 #
 # The Teecryptor TDX VM (same default network) reaches it on its internal IP via
@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-PROJECT=${PROJECT:-teecryptor-tdx}
+PROJECT=${PROJECT:?set PROJECT to the compute project}
 REGION=${REGION:-europe-west4}
 ZONE=${ZONE:-europe-west4-b}
 BUCKET="${PROJECT}-ctstub"
