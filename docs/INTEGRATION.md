@@ -1,8 +1,9 @@
 # Teecryptor integration reference
 
 Teecryptor decrypts a cofhe ciphertext to a value, or seals that value to a
-recipient's key. You send a ciphertext handle and an access permission. You
-receive the plaintext, or a sealed box, and a signature the chain can verify.
+recipient's key. You send a ciphertext handle, plus an access permission when
+you ask for a sealed value. You receive the plaintext, or a sealed box, and a
+signature.
 
 Write your client in any language. This guide gives the model and points to the
 code for the exact shapes. The code is the source of truth; read it there rather
@@ -31,7 +32,9 @@ The result is sealed to the ACP's `sealingKey`.
 `/decrypt` and `/v2/decrypt` return the plaintext unsealed, so they serve only
 handles the contract marked publicly decryptable (`FHE.allowPublic`). They
 ignore an `acp` field. A handle that is not public returns
-`403 not_publicly_allowed`. To read a private value, call `/sealoutput`.
+`403 not_publicly_allowed`. To read a private value, call `/sealoutput`. To
+publish a value on-chain, the contract must first call `FHE.allowPublic`: only
+`/decrypt` returns the signed plaintext that `FHE.publishDecryptResult` takes.
 
 You sign an ACP with EIP-712 `signTypedData`. Two facts a client must get right:
 
