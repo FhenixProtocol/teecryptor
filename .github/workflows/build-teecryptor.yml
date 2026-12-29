@@ -174,21 +174,36 @@ jobs:
       # pull request.
       - name: Image boots (amd64)
         id: boots
-        run: ./scripts/check-image-boots.sh "${IMAGE_REGISTRY}@$(cat "${RUNNER_TEMP}/digests/linux-amd64")"
+        run: |
+          digest="$(cat "${RUNNER_TEMP}/digests/linux-amd64")"
+          echo "amd64_digest=${digest}" >> "$GITHUB_OUTPUT"
+          ./scripts/check-image-boots.sh "${IMAGE_REGISTRY}@${digest}"
 
-      # The digest summary below needs the manifest step, which a boot failure
-      # skips. Record the broken digest here, so the operator still sees it.
-      - name: Report boot failure
-        if: failure() && steps.boots.outcome == 'failure'
+      # Before the manifest step, so a failing image gets no tag and no :latest.
+      - name: Trivy scan (amd64 — the image the TDX VM runs)
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE_REGISTRY }}@${{ steps.boots.outputs.amd64_digest }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          # Explicit, auditable exceptions live in .trivyignore (each entry justified
+          # + carries a revisit trigger). The gate stays strict for everything else.
+          trivyignores: .trivyignore
+
+      # The digest summary below needs the manifest step, which a boot or scan
+      # failure skips. Record the rejected digest here, so the operator still sees it.
+      - name: Report rejected image
+        if: failure() && steps.boots.outputs.amd64_digest != ''
         run: |
           {
-            echo "> ### IMAGE DOES NOT BOOT — DO NOT HAND THIS TO A PARTNER"
+            echo "> ### IMAGE REJECTED — DO NOT HAND THIS TO A PARTNER"
             echo ">"
-            echo "> The amd64 image failed the boot check. It has no tag, no :latest and"
-            echo "> no attestation. Fix the build; a re-run builds the same broken image."
+            echo "> The boot check or the Trivy step failed, so this run gave the image no tag,"
+            echo "> no :latest and no attestation. An earlier run of the same digest may have."
+            echo "> The failed step's log says why."
             echo
             echo '```'
-            echo "${IMAGE_REGISTRY}@$(cat "${RUNNER_TEMP}/digests/linux-amd64")"
+            echo "${IMAGE_REGISTRY}@${{ steps.boots.outputs.amd64_digest }}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -216,16 +231,6 @@ jobs:
           # it and refuse to boot).
           echo "amd64_digest=$(cat linux-amd64)" >> "$GITHUB_OUTPUT"
 
-      - name: Trivy scan (amd64 — the image the TDX VM runs)
-        uses: aquasecurity/trivy-action@master
-        with:
-          image-ref: ${{ env.IMAGE_REGISTRY }}@${{ steps.manifest.outputs.amd64_digest }}
-          severity: HIGH,CRITICAL
-          exit-code: "1"
-          # Explicit, auditable exceptions live in .trivyignore (each entry justified
-          # + carries a revisit trigger). The gate stays strict for everything else.
-          trivyignores: .trivyignore
-
       # The certificate Fulcio issues names this repo, this workflow, the ref and
       # the commit. Those are the four fields the partner asserts at pin time.
       #
@@ -244,7 +249,7 @@ jobs:
       # "No credentials found for registry".
       #
       # This action is pinned by SHA. Note that other actions in this job are not,
-      # including aquasecurity/trivy-action@master, which runs just above with the
+      # including aquasecurity/trivy-action@master, which runs earlier in this job with the
       # same token. This pin narrows one hole; it does not close the row.
       - name: Attest SLSA build provenance
         id: attest
@@ -270,7 +275,7 @@ jobs:
           REF: refs/heads/main
           # The handoff is only safe to use when provenance actually exists. It
           # does not exist for a testing build, for a build off main, or when the
-          # Trivy gate or the attest step failed.
+          # attest step failed.
           ATTESTED: ${{ steps.attest.outcome == 'success' }}
         run: |
           {
@@ -335,7 +340,7 @@ jobs:
               echo "> ### NO ATTESTATION — DO NOT HAND THIS TO A PARTNER"
               echo ">"
               echo "> No provenance exists for this digest: the build was not on main,"
-              echo "> or the Trivy gate or the attestation step did not succeed. A"
+              echo "> or the attestation step did not succeed. A"
               echo "> partner check on it fails, and the failure reads like tampering."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
