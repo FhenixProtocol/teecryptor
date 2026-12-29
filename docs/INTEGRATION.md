@@ -39,8 +39,8 @@ publish a value on-chain, the contract must first call `FHE.allowPublic`: only
 You sign an ACP with EIP-712 `signTypedData`. Two facts a client must get right:
 
 - Sign against the **ACL contract**, not the TaskManager.
-- The `scope` field selects what the permission covers: everything, one
-  contract, or specific handles.
+- The `scope` field selects what the permission covers: everything, a
+  list of contracts, or specific handles.
 
 The ACP object, the EIP-712 domain, and the typed-data types are in
 `src/permit.rs`.
@@ -61,6 +61,10 @@ the accepted form and the type mapping are in `src/decrypt.rs`.
 A successful response includes a signature over the result, which a contract
 verifies on-chain. The exact bytes that are signed are built in `src/signing/`
 (`message_builder.rs` and `service.rs`).
+
+The signature's last byte is a raw recovery id (0 or 1) by default. Send the
+header `x-signature-v-format: evm` to get 27 or 28, which on-chain
+verification needs.
 
 ## Sealed output
 
