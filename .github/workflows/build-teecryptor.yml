@@ -174,18 +174,32 @@ jobs:
       # pull request.
       - name: Image boots (amd64)
         id: boots
-        run: ./scripts/check-image-boots.sh "${IMAGE_REGISTRY}@$(cat "${RUNNER_TEMP}/digests/linux-amd64")"
+        run: |
+          digest="$(cat "${RUNNER_TEMP}/digests/linux-amd64")"
+          echo "amd64_digest=${digest}" >> "$GITHUB_OUTPUT"
+          ./scripts/check-image-boots.sh "${IMAGE_REGISTRY}@${digest}"
 
-      # The digest summary below needs the manifest step, which a boot failure
-      # skips. Record the broken digest here, so the operator still sees it.
-      - name: Report boot failure
-        if: failure() && steps.boots.outcome == 'failure'
+      # Before the manifest step, so a failing image gets no tag and no :latest.
+      - name: Trivy scan (amd64 — the image the TDX VM runs)
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE_REGISTRY }}@${{ steps.boots.outputs.amd64_digest }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          # Explicit, auditable exceptions live in .trivyignore (each entry justified
+          # + carries a revisit trigger). The gate stays strict for everything else.
+          trivyignores: .trivyignore
+
+      # The digest summary below needs the manifest step, which a boot or scan
+      # failure skips. Record the rejected digest here, so the operator still sees it.
+      - name: Report rejected image
+        if: failure() && steps.boots.outputs.amd64_digest != ''
         run: |
           {
-            echo "> ### IMAGE DOES NOT BOOT — DO NOT HAND THIS TO A PARTNER"
+            echo "> ### IMAGE REJECTED — DO NOT HAND THIS TO A PARTNER"
             echo ">"
-            echo "> The amd64 image failed the boot check. It has no tag, no :latest and"
-            echo "> no attestation. Fix the build; a re-run builds the same broken image."
+            echo "> The amd64 image failed the boot check or the CVE scan. It has no tag, no"
+            echo "> :latest and no attestation. Fix the build; a re-run builds the same image."
             echo
             echo '```'
             echo "${IMAGE_REGISTRY}@$(cat "${RUNNER_TEMP}/digests/linux-amd64")"
@@ -215,16 +229,6 @@ jobs:
           # PLATFORM digest — NOT the manifest-list digest (the VM would never match
           # it and refuse to boot).
           echo "amd64_digest=$(cat linux-amd64)" >> "$GITHUB_OUTPUT"
-
-      - name: Trivy scan (amd64 — the image the TDX VM runs)
-        uses: aquasecurity/trivy-action@master
-        with:
-          image-ref: ${{ env.IMAGE_REGISTRY }}@${{ steps.manifest.outputs.amd64_digest }}
-          severity: HIGH,CRITICAL
-          exit-code: "1"
-          # Explicit, auditable exceptions live in .trivyignore (each entry justified
-          # + carries a revisit trigger). The gate stays strict for everything else.
-          trivyignores: .trivyignore
 
       # The certificate Fulcio issues names this repo, this workflow, the ref and
       # the commit. Those are the four fields the partner asserts at pin time.
