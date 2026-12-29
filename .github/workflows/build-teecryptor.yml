@@ -198,8 +198,8 @@ jobs:
           {
             echo "> ### IMAGE REJECTED — DO NOT HAND THIS TO A PARTNER"
             echo ">"
-            echo "> The amd64 image failed the boot check or the CVE scan. It has no tag, no"
-            echo "> :latest and no attestation. Fix the build; a re-run builds the same image."
+            echo "> The boot check or the Trivy step failed, so this image has no tag, no"
+            echo "> :latest and no attestation. The failed step's log says why."
             echo
             echo '```'
             echo "${IMAGE_REGISTRY}@${{ steps.boots.outputs.amd64_digest }}"
@@ -248,7 +248,7 @@ jobs:
       # "No credentials found for registry".
       #
       # This action is pinned by SHA. Note that other actions in this job are not,
-      # including aquasecurity/trivy-action@master, which runs just above with the
+      # including aquasecurity/trivy-action@master, which runs earlier in this job with the
       # same token. This pin narrows one hole; it does not close the row.
       - name: Attest SLSA build provenance
         id: attest
@@ -274,7 +274,7 @@ jobs:
           REF: refs/heads/main
           # The handoff is only safe to use when provenance actually exists. It
           # does not exist for a testing build, for a build off main, or when the
-          # Trivy gate or the attest step failed.
+          # attest step failed.
           ATTESTED: ${{ steps.attest.outcome == 'success' }}
         run: |
           {
@@ -339,7 +339,7 @@ jobs:
               echo "> ### NO ATTESTATION — DO NOT HAND THIS TO A PARTNER"
               echo ">"
               echo "> No provenance exists for this digest: the build was not on main,"
-              echo "> or the Trivy gate or the attestation step did not succeed. A"
+              echo "> or the attestation step did not succeed. A"
               echo "> partner check on it fails, and the failure reads like tampering."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
