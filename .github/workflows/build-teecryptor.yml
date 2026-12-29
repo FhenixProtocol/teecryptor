@@ -202,7 +202,7 @@ jobs:
             echo "> :latest and no attestation. Fix the build; a re-run builds the same image."
             echo
             echo '```'
-            echo "${IMAGE_REGISTRY}@$(cat "${RUNNER_TEMP}/digests/linux-amd64")"
+            echo "${IMAGE_REGISTRY}@${{ steps.boots.outputs.amd64_digest }}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
