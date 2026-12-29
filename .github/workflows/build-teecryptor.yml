@@ -198,8 +198,9 @@ jobs:
           {
             echo "> ### IMAGE REJECTED — DO NOT HAND THIS TO A PARTNER"
             echo ">"
-            echo "> The boot check or the Trivy step failed, so this image has no tag, no"
-            echo "> :latest and no attestation. The failed step's log says why."
+            echo "> The boot check or the Trivy step failed, so this run gave the image no tag,"
+            echo "> no :latest and no attestation. An earlier run of the same digest may have."
+            echo "> The failed step's log says why."
             echo
             echo '```'
             echo "${IMAGE_REGISTRY}@${{ steps.boots.outputs.amd64_digest }}"
