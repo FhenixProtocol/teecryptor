@@ -10,7 +10,7 @@
 # time. In CI this layer is persisted across runs via buildx `--cache-to=gha`.
 
 # --- chef base: cargo-chef + the pinned toolchain in one stable, cached layer ---
-FROM rust:1-bookworm AS chef
+FROM rust:1-trixie AS chef
 # cmake: required by aws-lc-sys, the rustls crypto provider cofhe-keys uses for
 # its pinned TLS 1.3 + X25519MLKEM768 googleapis egress (not in buildpack-deps).
 RUN apt-get update && apt-get install -y --no-install-recommends cmake \
@@ -51,7 +51,7 @@ COPY abi ./abi
 RUN CARGO_NET_GIT_FETCH_WITH_CLI=true \
     cargo build --locked --release --bin teecryptor ${FEATURES:+--features "$FEATURES"}
 
-FROM gcr.io/distroless/cc-debian12
+FROM gcr.io/distroless/cc-debian13
 COPY --from=builder /build/target/release/teecryptor /usr/local/bin/teecryptor
 
 # Confidential Space publishes ONLY the ports the image EXPOSEs to the VM host.
